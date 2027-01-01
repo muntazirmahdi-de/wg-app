@@ -23,7 +23,9 @@ service cloud.firestore {
         && existsAfter(path()) && getAfter(path()).data.code == code;
     }
     match /settings/{id} { allow read: if member(); allow write: if admin(); }
-    match /months/{id}  { allow read: if member(); allow create: if admin(); }
+    match /months/{id}  { allow read: if member(); allow create, delete: if admin(); }
+    match /rents/{id}   { allow read: if member(); allow write: if admin(); }
+    match /notices/{id} { allow read: if member(); allow write: if admin(); }
     match /done/{id}    { allow read, create, delete: if member(); }
     match /paid/{id}    { allow read: if member(); allow write: if admin(); }
     match /expenses/{id} {
