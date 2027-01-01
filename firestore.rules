@@ -1,24 +1,42 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{db}/documents {
-    function email() { return request.auth.token.email.lower(); }
-    function path() { return /databases/$(db)/documents/members/$(email()); }
-    function member() { return request.auth != null && request.auth.token.email_verified && exists(path()); }
+    function anon() { return request.auth.token.firebase.sign_in_provider == 'anonymous'; }
+    function me() { return anon() ? request.auth.uid : request.auth.token.email.lower(); }
+    function path() { return /databases/$(db)/documents/members/$(me()); }
+    function member() { return request.auth != null && (anon() || request.auth.token.email_verified) && exists(path()); }
     function admin() { return member() && get(path()).data.admin == true; }
+    function invite(c) { return /databases/$(db)/documents/invites/$(c); }
     function open(m) { return !exists(/databases/$(db)/documents/months/$(m)); }
 
-    match /members/{id} { allow read: if member(); allow write: if admin(); }
+    match /members/{id} {
+      allow read: if member();
+      allow update, delete: if admin();
+      allow create: if admin() || (request.auth != null && anon() && id == request.auth.uid
+        && request.resource.data.keys().hasOnly(['name', 'code'])
+        && exists(invite(request.resource.data.code))
+        && !existsAfter(invite(request.resource.data.code)));
+    }
+    match /invites/{code} {
+      allow read, create, delete: if admin();
+      allow delete: if request.auth != null && anon() && !exists(path())
+        && existsAfter(path()) && getAfter(path()).data.code == code;
+    }
+    match /settings/{id} { allow read: if member(); allow write: if admin(); }
     match /months/{id}  { allow read: if member(); allow create: if admin(); }
     match /done/{id}    { allow read, create, delete: if member(); }
+    match /paid/{id}    { allow read: if member(); allow write: if admin(); }
     match /expenses/{id} {
+      allow delete: if member() && (resource.data.by == me() || admin()) && open(resource.data.month);
       allow read: if member();
-      allow create: if member() && request.resource.data.by == email()
+      allow create: if member() && request.resource.data.by == me()
         && request.resource.data.cents is int && request.resource.data.cents > 0
         && open(request.resource.data.month);
     }
     match /slips/{id} {
+      allow delete: if member() && (resource.data.by == me() || admin()) && open(resource.data.month);
       allow read: if member();
-      allow create: if member() && request.resource.data.by == email() && open(request.resource.data.month);
+      allow create: if member() && request.resource.data.by == me() && open(request.resource.data.month);
     }
   }
 }
