@@ -2,7 +2,6 @@ import 'dart:ui';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'db.dart';
 import 'firebase_options.dart';
 import 'screens.dart';
@@ -11,7 +10,6 @@ final themeMode = ValueNotifier(ThemeMode.system);
 
 ThemeData theme(Brightness b) => ThemeData(
       brightness: b,
-      textTheme: GoogleFonts.manropeTextTheme(ThemeData(brightness: b).textTheme),
       useMaterial3: true,
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF6D3FD1), brightness: b),
       scaffoldBackgroundColor: Colors.transparent,
