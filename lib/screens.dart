@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 import 'db.dart';
+import 'extras.dart';
 import 'main.dart';
 import 'report.dart';
 import 'slip.dart';
@@ -133,14 +134,16 @@ Widget monthRent(String month, int fallback, List<String> ids,
       stream: db.doc('months/$month').snapshots(),
       builder: (_, m) => StreamBuilder(
         stream: db.doc('rents/$month').snapshots(),
-        builder: (_, r) {
+        builder: (_, r) => StreamBuilder(
+          stream: db.doc('rents/default').snapshots(),
+          builder: (_, d) {
           final c = m.data?.data();
-          final items = Map<String, int>.from(c?['items'] ?? r.data?.data()?['items'] ?? {'Rent': fallback});
+          final items = Map<String, int>.from(c?['items'] ?? r.data?.data()?['items'] ?? d.data?.data()?['items'] ?? {'Rent': fallback});
           final rent = c?['rent'] != null
               ? Map<String, int>.from(c!['rent'])
               : splitRent(items.values.fold(0, (a, b) => a + b), ids);
           return build(c != null, items, rent);
-        },
+        }),
       ),
     );
 
@@ -185,7 +188,13 @@ class _HomeState extends State<Home> {
   }
 
   @override
-  Widget build(BuildContext context) => Backdrop(child: live(db.collection('members'), (docs) {
+  Widget build(BuildContext context) => Backdrop(child: live(db.collection('swaps').where('ok', isEqualTo: true), (swaps) {
+        overrides.clear();
+        for (final s in swaps) {
+          overrides[s['a']] = s['to'];
+          overrides[s['b']] = s['from'];
+        }
+        return live(db.collection('members'), (docs) {
         final members = {for (final d in docs) d.id: d.data()};
         final admin = members[me]?['admin'] == true;
         return StreamBuilder(
@@ -202,6 +211,7 @@ class _HomeState extends State<Home> {
         final i = tab < pages.length ? tab : 0;
         return Scaffold(
           appBar: AppBar(title: Text(['Home', 'Chores', 'Money', 'Admin'][i]), actions: [
+            IconButton(tooltip: 'Our flat', icon: const Icon(Icons.home_work), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FlatPage(members, tasks, every)))),
             IconButton(
               tooltip: 'Light or dark',
               icon: const Icon(Icons.brightness_6),
@@ -228,6 +238,7 @@ class _HomeState extends State<Home> {
           ),
         );
       });
+        });
       }));
 }
 
@@ -273,6 +284,7 @@ class Chores extends StatelessWidget {
   }
 }
 
+/// Everyone sees only their own total here. Admin actions live in the Admin tab.
 class Money extends StatefulWidget {
   final Map<String, Map<String, dynamic>> members;
   final int total;
@@ -289,165 +301,135 @@ class _MoneyState extends State<Money> {
     final members = widget.members;
     final now = DateTime.now();
     final month = monthKey(DateTime(now.year, now.month - back));
-    final admin = members[me]?['admin'] == true;
-    return monthRent(month, widget.total, members.keys.toList(), (closed, items, rent) => live(db.collection('paid').where('month', isEqualTo: month), (paidDocs) {
-        return live(db.collection('expenses').where('month', isEqualTo: month), (docs) {
-          final list = [for (final d in docs) d.data()];
-          final due = settle(rent, list);
-          final paidIds = paidDocs.map((d) => d['who']).toSet();
-          final names = {for (final k in members.keys) k: nameOf(members, k)};
-          return ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 90), children: [
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              IconButton(tooltip: 'Previous month', onPressed: () => setState(() => back++), icon: const Icon(Icons.chevron_left)),
-              Text(closed ? '$month (closed)' : month),
-              IconButton(tooltip: 'Next month', onPressed: back <= (admin ? -1 : 0) ? null : () => setState(() => back--), icon: const Icon(Icons.chevron_right)),
-            ]),
-            InkWell(onTap: () => breakdown(context, rent[me] ?? 0, list), child: hero(context, 'You pay (tap for details)', euro(due[me] ?? 0))),
-            Glass(
-              child: Column(children: [
-                for (final i in items.entries) ListTile(dense: true, title: Text(i.key), trailing: Text(euro(i.value))),
+    final mine = db.collection('paid').where('month', isEqualTo: month).where('who', isEqualTo: me);
+    return monthRent(month, widget.total, members.keys.toList(), (closed, items, rent) => live(mine, (paid) {
+          return live(db.collection('expenses').where('month', isEqualTo: month), (docs) {
+            final list = [for (final d in docs) d.data()];
+            final names = {for (final k in members.keys) k: nameOf(members, k)};
+            return ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 90), children: [
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                IconButton(tooltip: 'Previous month', onPressed: () => setState(() => back++), icon: const Icon(Icons.chevron_left)),
+                Text(closed ? '$month (closed)' : month),
+                IconButton(tooltip: 'Next month', onPressed: back == 0 ? null : () => setState(() => back--), icon: const Icon(Icons.chevron_right)),
               ]),
-            ),
-            for (final e in due.entries)
-              Glass(
-                child: ListTile(
-                  leading: avatar(nameOf(members, e.key)),
-                  title: Text(nameOf(members, e.key)),
-                  subtitle: Text(euro(e.value)),
-                  trailing: status(paidIds.contains(e.key), 'Paid', 'Unpaid'),
-                  onTap: !admin
-                      ? null
-                      : () {
-                          final ref = db.doc('paid/${month}_${e.key}');
-                          paidIds.contains(e.key) ? ref.delete() : ref.set({'month': month, 'who': e.key});
-                        },
-                ),
-              ),
-            shareButton('Share summary', () => shareText([
-                  'To pay for $month:',
-                  for (final e in due.entries) '${nameOf(members, e.key)}: ${euro(e.value)}${paidIds.contains(e.key) ? ' (paid)' : ''}',
-                ].join('\n'))),
-            shareButton('PDF report', () => shareReport(month, names, items, rent, list, paidIds)),
-            if (admin) ...[
-              if (!closed)
-                OutlinedButton(
-                  onPressed: () async {
-                    final text = await ask(context, 'One item per line: name amount',
-                        items.entries.map((i) => '${i.key} ${(i.value / 100).toStringAsFixed(2)}').join('\n'));
-                    if (text == null) return;
-                    final next = <String, int>{};
-                    for (final line in text.split('\n').where((l) => l.trim().isNotEmpty)) {
-                      final cutAt = line.trim().lastIndexOf(' ');
-                      final n = cutAt < 0 ? null : double.tryParse(line.trim().substring(cutAt + 1).replaceAll(',', '.'));
-                      if (n == null || n < 0) {
-                        if (context.mounted) await confirm(context, 'Not saved. Check this line: $line');
-                        return;
-                      }
-                      next[line.trim().substring(0, cutAt).trim()] = (n * 100).round();
-                    }
-                    await db.doc('rents/$month').set({'items': next});
-                    if (context.mounted) saved(context);
-                  },
-                  child: const Text('Edit rent and bills'),
-                ),
-              shareButton('Remind unpaid', () async {
-                final text = 'Reminder: please pay for $month. ${[
-                  for (final e in due.entries)
-                    if (!paidIds.contains(e.key) && e.value > 0) '${nameOf(members, e.key)} ${euro(e.value)}'
-                ].join(', ')}';
-                await notify(text);
-                await shareText(text);
-              }),
-              FilledButton(
-                onPressed: () async {
-                  if (!await confirm(context, closed ? 'Reopen $month?' : 'Close $month and send the report?')) return;
-                  final ref = db.doc('months/$month');
-                  if (closed) {
-                    await ref.delete();
-                    return;
-                  }
-                  await ref.set({'closedAt': FieldValue.serverTimestamp(), 'rent': rent, 'items': items});
-                  await notify('$month is closed. To pay: ${due.entries.map((e) => '${nameOf(members, e.key)} ${euro(e.value)}').join(', ')}');
-                  await shareReport(month, names, items, rent, list, paidIds);
-                },
-                child: Text(closed ? 'Reopen month' : 'Close month'),
-              ),
-            ],
-            const SizedBox(height: 16),
-            if (docs.isEmpty) empty('No slips for this month.'),
-            for (final d in docs)
-              Glass(
-                child: ListTile(
-                  leading: avatar(nameOf(members, d['by'])),
-                  title: Text(d['note']),
-                  subtitle: Text('${nameOf(members, d['by'])} · ${euro(d['cents'])}'),
-                  onTap: () => showSlip(context, d.id),
-                  trailing: closed || (d['by'] != me && !admin)
-                      ? null
-                      : IconButton(
-                          tooltip: 'Delete slip',
-                          icon: const Icon(Icons.delete),
-                          onPressed: () async {
-                            if (!await confirm(context, 'Delete this slip?')) return;
-                            await (db.batch()..delete(d.reference)..delete(db.doc('slips/${d.id}'))).commit();
-                          },
-                        ),
-                ),
-              ),
-          ]);
-        });
-      }));
+              InkWell(onTap: () => breakdown(context, rent[me] ?? 0, list), child: hero(context, 'You pay (tap for details)', euro(settle(rent, list)[me] ?? 0))),
+              Align(alignment: Alignment.centerLeft, child: status(paid.isNotEmpty, 'Paid', 'Unpaid')),
+              const SizedBox(height: 8),
+              Glass(child: Column(children: [for (final i in items.entries) ListTile(dense: true, title: Text(i.key), trailing: Text(euro(i.value)))])),
+              if (paid.isEmpty) claimButton(month),
+              shareButton('My PDF report', () => shareReport(month, names, items, rent, list, {if (paid.isNotEmpty) me}, only: me)),
+              const SizedBox(height: 12),
+              if (docs.isEmpty) empty('No slips for this month.'),
+              for (final d in docs) slipTile(context, members, d, !closed && d['by'] == me),
+            ]);
+          });
+        }));
   }
 }
 
-class Admin extends StatelessWidget {
+Widget slipTile(BuildContext context, Map<String, Map<String, dynamic>> members,
+        QueryDocumentSnapshot<Map<String, dynamic>> d, bool canDelete) =>
+    Glass(
+      child: ListTile(
+        leading: avatar(nameOf(members, d['by'])),
+        title: Text(d['note']),
+        subtitle: Text('${nameOf(members, d['by'])} · ${euro(d['cents'])}'),
+        onTap: () => showSlip(context, d.id),
+        onLongPress: canDelete ? () => editSlip(context, d) : null,
+        trailing: !canDelete
+            ? null
+            : IconButton(
+                tooltip: 'Delete slip',
+                icon: const Icon(Icons.delete),
+                onPressed: () async {
+                  if (!await confirm(context, 'Delete this slip?')) return;
+                  await (db.batch()..delete(d.reference)..delete(db.doc('slips/${d.id}'))).commit();
+                }),
+      ),
+    );
+
+Future<List<String>?> fields(BuildContext context, String title, Map<String, String> values) async {
+  final c = [for (final v in values.values) TextEditingController(text: v)];
+  final labels = values.keys.toList();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: Text(title),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          for (var i = 0; i < c.length; i++) TextField(controller: c[i], decoration: InputDecoration(labelText: labels[i])),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Save')),
+      ],
+    ),
+  );
+  return ok == true ? [for (final x in c) x.text.trim()] : null;
+}
+
+class Admin extends StatefulWidget {
   final Map<String, Map<String, dynamic>> members;
   final int total;
   final List<String> tasks;
   final List<int> every;
   const Admin(this.members, this.total, this.tasks, this.every, {super.key});
+  @override
+  State<Admin> createState() => _AdminState();
+}
 
-  Future<void> form(BuildContext context, String title, List<String> labels, List<String> values,
-      Map<String, dynamic>? Function(List<String>) toData) async {
-    final c = [for (final v in values) TextEditingController(text: v)];
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: Text(title),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            for (var i = 0; i < c.length; i++)
-              TextField(controller: c[i], decoration: InputDecoration(labelText: labels[i])),
-          ]),
+class _AdminState extends State<Admin> {
+  int ahead = 0;
+  bool onlyThisMonth = false;
+
+  Widget section(IconData icon, String title, List<Widget> children, {bool open = false}) => Glass(
+        child: ExpansionTile(
+          leading: Icon(icon),
+          title: Text(title),
+          initiallyExpanded: open,
+          shape: const Border(),
+          childrenPadding: const EdgeInsets.all(8),
+          children: children,
         ),
-        actions: [FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Save'))],
-      ),
-    );
-    final data = ok == true ? toData([for (final x in c) x.text.trim()]) : null;
-    if (data == null) return;
-    await db.doc('settings/house').set(data, SetOptions(merge: true));
-    if (context.mounted) saved(context);
+      );
+
+  Future<void> saveBills(String month, Map<String, int> items) async {
+    final batch = db.batch();
+    if (onlyThisMonth) {
+      batch.set(db.doc('rents/$month'), {'items': items});
+    } else {
+      batch.set(db.doc('rents/default'), {'items': items});
+      batch.delete(db.doc('rents/$month'));
+    }
+    await batch.commit();
+    if (mounted) saved(context);
   }
 
-  Future<void> rename(BuildContext context, String id) async {
-    final name = TextEditingController(text: members[id]?['name']);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Edit name'),
-        content: TextField(controller: name),
-        actions: [FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Save'))],
-      ),
-    );
-    if (ok == true && name.text.trim().isNotEmpty) await db.doc('members/$id').update({'name': name.text.trim()});
+  Future<void> editBill(String month, Map<String, int> items, [String? old]) async {
+    final v = await fields(context, old == null ? 'Add bill' : 'Edit bill',
+        {'Name': old ?? '', 'Amount per month in €': old == null ? '' : (items[old]! / 100).toStringAsFixed(2)});
+    if (v == null) return;
+    final amount = double.tryParse(v[1].replaceAll(',', '.'));
+    if (v[0].isEmpty || amount == null || amount < 0 || (v[0] != old && items.containsKey(v[0]))) {
+      if (mounted) await confirm(context, 'Not saved. Use a new name and a valid amount.');
+      return;
+    }
+    await saveBills(month, {...items}..remove(old)..[v[0]] = (amount * 100).round());
   }
 
-  Future<void> invite(BuildContext context) async {
+  Future<void> editMember(String id) async {
+    final m = widget.members[id]!;
+    final v = await fields(context, 'Edit member', {'Name': m['name'], 'Email for notices': m['email'] ?? (id.contains('@') ? id : '')});
+    if (v != null && v[0].isNotEmpty) await db.doc('members/$id').update({'name': v[0], 'email': v[1]});
+  }
+
+  Future<void> invite() async {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     final r = Random.secure();
     final code = List.generate(8, (_) => chars[r.nextInt(chars.length)]).join();
     await db.doc('invites/$code').set({'at': FieldValue.serverTimestamp()});
-    if (!context.mounted) return;
+    if (!mounted) return;
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
@@ -458,46 +440,116 @@ class Admin extends StatelessWidget {
     );
   }
 
+  Future<void> chores(String title, List<String> values, Map<String, dynamic>? Function(List<String>) toData) async {
+    final v = await fields(context, title, {for (var i = 0; i < values.length; i++) '${i + 1}. ${widget.tasks[i]}': values[i]});
+    final data = v == null ? null : toData(v);
+    if (data != null) await db.doc('settings/house').set(data, SetOptions(merge: true));
+  }
+
   @override
-  Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(12), children: [
-        FilledButton.icon(
-          icon: const Icon(Icons.campaign),
-          label: const Text('Send a notice or reminder'),
-          onPressed: () async {
-            final text = await ask(context, 'Message to everyone', '');
-            if (text == null || text.isEmpty) return;
-            await notify(text);
-            await shareText(text);
-          },
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton(
-          onPressed: () => form(context, 'Chore names', [for (var i = 0; i < tasks.length; i++) 'Chore ${i + 1}'], tasks,
-              (v) => v.any((x) => x.isEmpty) ? null : {'tasks': v}),
-          child: const Text('Edit chore names'),
-        ),
-        const SizedBox(height: 8),
-        OutlinedButton(
-          onPressed: () => form(context, 'Repeat every how many days?', tasks, [for (final n in every) '$n'], (v) {
-            final n = [for (final x in v) int.tryParse(x) ?? 0];
-            return n.any((x) => x < 1 || x > 365) ? null : {'every': n};
-          }),
-          child: const Text('Edit chore frequency'),
-        ),
-        const SizedBox(height: 12),
-        for (final m in members.entries)
-          Glass(
-            child: ListTile(
-              title: Text(m.value['name']),
-              subtitle: Text(m.key.contains('@') ? m.key : 'Joined with code'),
-              onTap: () => rename(context, m.key),
-              trailing: m.key == me
-                  ? null
-                  : IconButton(tooltip: 'Remove', icon: const Icon(Icons.delete), onPressed: () async {
-                      if (await confirm(context, 'Remove ${m.value['name']}?')) await db.doc('members/${m.key}').delete();
-                    }),
-            ),
-          ),
-        OutlinedButton(onPressed: () => invite(context), child: const Text('Invite member')),
-      ]);
+  Widget build(BuildContext context) {
+    final members = widget.members;
+    final now = DateTime.now();
+    final month = monthKey(DateTime(now.year, now.month + ahead));
+    final names = {for (final k in members.keys) k: nameOf(members, k)};
+    return monthRent(month, widget.total, members.keys.toList(), (closed, items, rent) => live(db.collection('paid').where('month', isEqualTo: month), (paidDocs) {
+          return live(db.collection('expenses').where('month', isEqualTo: month), (docs) {
+            final list = [for (final d in docs) d.data()];
+            final due = settle(rent, list);
+            final paid = paidDocs.map((d) => d['who']).toSet();
+            return ListView(padding: const EdgeInsets.all(12), children: [
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                IconButton(tooltip: 'Previous month', onPressed: () => setState(() => ahead--), icon: const Icon(Icons.chevron_left)),
+                Text(closed ? '$month (closed)' : month),
+                IconButton(tooltip: 'Next month', onPressed: ahead >= 1 ? null : () => setState(() => ahead++), icon: const Icon(Icons.chevron_right)),
+              ]),
+              section(Icons.receipt_long, 'Rent and bills', [
+                if (!closed)
+                  SwitchListTile(title: const Text('Change only this month'), value: onlyThisMonth, onChanged: (v) => setState(() => onlyThisMonth = v)),
+                for (final i in items.entries)
+                  ListTile(
+                    title: Text(i.key),
+                    subtitle: Text(euro(i.value)),
+                    onTap: closed ? null : () => editBill(month, items, i.key),
+                    trailing: closed
+                        ? null
+                        : IconButton(tooltip: 'Delete bill', icon: const Icon(Icons.delete), onPressed: () async {
+                            if (await confirm(context, 'Delete ${i.key}?')) await saveBills(month, {...items}..remove(i.key));
+                          }),
+                  ),
+                ListTile(title: const Text('Total'), trailing: Text(euro(items.values.fold(0, (a, b) => a + b)))),
+                if (!closed) OutlinedButton(onPressed: () => editBill(month, items), child: const Text('Add bill')),
+              ], open: true),
+              section(Icons.payments, 'Payments', [
+                for (final e in due.entries)
+                  SwitchListTile(
+                    title: Text(nameOf(members, e.key)),
+                    subtitle: Text('${euro(e.value)} · ${paid.contains(e.key) ? 'Paid' : 'Unpaid'}'),
+                    value: paid.contains(e.key),
+                    onChanged: (v) {
+                      final ref = db.doc('paid/${month}_${e.key}');
+                      v ? ref.set({'month': month, 'who': e.key}) : ref.delete();
+                    },
+                  ),
+                shareButton('Remind to pay', () => notify('Reminder: please check the app and pay for $month.')),
+                shareButton('Full PDF report', () => shareReport(month, names, items, rent, list, paid)),
+                FilledButton(
+                  onPressed: () async {
+                    if (!await confirm(context, closed ? 'Reopen $month?' : 'Close $month?')) return;
+                    final ref = db.doc('months/$month');
+                    if (closed) {
+                      await ref.delete();
+                    } else {
+                      await ref.set({'closedAt': FieldValue.serverTimestamp(), 'rent': rent, 'items': items});
+                      await notify('$month is closed. Open the app to see your amount.');
+                    }
+                  },
+                  child: Text(closed ? 'Reopen month' : 'Close month'),
+                ),
+              ]),
+              section(Icons.shopping_bag, 'All slips', [
+                if (docs.isEmpty) const Text('No slips for this month.'),
+                for (final d in docs) slipTile(context, members, d, !closed),
+              ]),
+              section(Icons.cleaning_services, 'Chores', [
+                OutlinedButton(
+                  onPressed: () => chores('Chore names', widget.tasks, (v) => v.any((x) => x.isEmpty) ? null : {'tasks': v}),
+                  child: const Text('Edit names'),
+                ),
+                OutlinedButton(
+                  onPressed: () => chores('Repeat every how many days?', [for (final n in widget.every) '$n'], (v) {
+                    final n = [for (final x in v) int.tryParse(x) ?? 0];
+                    return n.any((x) => x < 1 || x > 365) ? null : {'every': n};
+                  }),
+                  child: const Text('Edit frequency'),
+                ),
+              ]),
+              section(Icons.group, 'Members', [
+                for (final m in members.entries)
+                  ListTile(
+                    title: Text(m.value['name']),
+                    subtitle: Text(m.value['email'] ?? (m.key.contains('@') ? m.key : 'Joined with code')),
+                    onTap: () => editMember(m.key),
+                    trailing: m.key == me
+                        ? null
+                        : IconButton(tooltip: 'Remove', icon: const Icon(Icons.person_remove), onPressed: () async {
+                            if (await confirm(context, 'Remove ${m.value['name']}?')) await db.doc('members/${m.key}').delete();
+                          }),
+                  ),
+                OutlinedButton(onPressed: invite, child: const Text('Invite member')),
+              ]),
+              section(Icons.savings, 'Confirmations, deposits, house info', [adminExtras(context, members)]),
+              section(Icons.campaign, 'Messages', [
+                FilledButton(
+                  onPressed: () async {
+                    final text = await ask(context, 'Message to everyone', '');
+                    if (text != null && text.isNotEmpty) await notify(text);
+                  },
+                  child: const Text('Send a notice'),
+                ),
+              ]),
+            ]);
+          });
+        }));
+  }
 }

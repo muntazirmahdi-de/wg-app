@@ -5,7 +5,7 @@ import 'db.dart';
 String eur(num cents) => 'EUR ${(cents / 100).toStringAsFixed(2)}';
 
 Future<void> shareReport(String month, Map<String, String> names, Map<String, int> items,
-    Map<String, int> rent, List<Map<String, dynamic>> expenses, Set<dynamic> paid) async {
+    Map<String, int> rent, List<Map<String, dynamic>> expenses, Set<dynamic> paid, {String? only}) async {
   String name(Object? id) => names[id] ?? 'Former member';
   final due = settle(rent, expenses);
   final share = settle({}, [for (final e in expenses) {...e, 'by': ''}]);
@@ -24,6 +24,7 @@ Future<void> shareReport(String month, Map<String, String> names, Map<String, in
             pw.Text('WG Flat - Monthly report $month', style: pw.TextStyle(fontSize: 22, fontWeight: pw.FontWeight.bold)),
             table('What each person pays', ['Name', 'Rent', 'Shopping share', 'Already paid', 'To pay', 'Status'], [
               for (final e in due.entries)
+                if (only == null || e.key == only)
                 [name(e.key), eur(rent[e.key] ?? 0), eur(share[e.key] ?? 0), eur(spent(e.key)), eur(e.value), paid.contains(e.key) ? 'Paid' : 'Open']
             ]),
             table('Rent and bills', ['Item', 'Amount'], [

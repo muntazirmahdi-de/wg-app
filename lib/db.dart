@@ -72,7 +72,11 @@ int dayNumber() {
 int daysLeft(int n) => n - dayNumber() % n;
 
 /// Who has chore [t] now (turn 0) or later (turn 1, 2, ...).
-String assignee(List<String> ids, int t, int n, [int turn = 0]) => ids[(t + dayNumber() ~/ n + turn) % ids.length];
+String assignee(List<String> ids, int t, int n, [int turn = 0]) =>
+    (turn == 0 ? overrides[doneKey(t, n)] : null) ?? ids[(t + dayNumber() ~/ n + turn) % ids.length];
+
+/// Accepted swaps: chore key to the person doing it instead.
+final overrides = <String, String>{};
 
 String doneKey(int t, int n) => '$n-${dayNumber() ~/ n}-$t';
 
