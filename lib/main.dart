@@ -36,7 +36,20 @@ class SignIn extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
         body: Center(
           child: FilledButton(
-            onPressed: () => FirebaseAuth.instance.signInWithProvider(GoogleAuthProvider()),
+            onPressed: () async {
+              try {
+                await FirebaseAuth.instance.signInWithProvider(GoogleAuthProvider());
+              } catch (e) {
+                if (!context.mounted) return;
+                showDialog(
+                  context: context,
+                  builder: (_) => AlertDialog(
+                    title: const Text('Sign-in error'),
+                    content: SingleChildScrollView(child: SelectableText('$e')),
+                  ),
+                );
+              }
+            },
             child: const Text('Sign in with Google'),
           ),
         ),
