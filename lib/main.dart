@@ -8,14 +8,29 @@ import 'screens.dart';
 
 final themeMode = ValueNotifier(ThemeMode.system);
 
-ThemeData theme(Brightness b) => ThemeData(
-      brightness: b,
-      useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF6D3FD1), brightness: b),
-      scaffoldBackgroundColor: Colors.transparent,
-      appBarTheme: const AppBarTheme(backgroundColor: Colors.transparent, scrolledUnderElevation: 0),
-      navigationBarTheme: NavigationBarThemeData(backgroundColor: Colors.white.withValues(alpha: 0.1)),
-    );
+ThemeData theme(Brightness b) {
+  final dark = b == Brightness.dark;
+  Color pick(int d, int l) => Color(dark ? d : l);
+  final panel = pick(0xFF26235A, 0xFFFFFFFF);
+  final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF00695C), brightness: b).copyWith(
+    primary: pick(0xFF7CF2D3, 0xFF005A4E),
+    onPrimary: pick(0xFF06251F, 0xFFFFFFFF),
+    secondaryContainer: pick(0xFF4B3F8F, 0xFFD5F3EC),
+    onSecondaryContainer: pick(0xFFFFFFFF, 0xFF0B3B33),
+    surface: pick(0xFF17153B, 0xFFF4F2FC),
+    onSurface: pick(0xFFF6F5FF, 0xFF17153B),
+    onSurfaceVariant: pick(0xFFDAD7F5, 0xFF45425F),
+    surfaceContainerLow: panel,
+    surfaceContainerHigh: panel,
+  );
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: Colors.transparent,
+    appBarTheme: const AppBarTheme(backgroundColor: Colors.transparent, scrolledUnderElevation: 0),
+    navigationBarTheme: NavigationBarThemeData(backgroundColor: panel.withValues(alpha: 0.7)),
+  );
+}
 
 class Backdrop extends StatelessWidget {
   final Widget child;
@@ -51,7 +66,7 @@ class Glass extends StatelessWidget {
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
           child: Material(
-            color: Colors.white.withValues(alpha: dark ? 0.12 : 0.55),
+            color: Colors.white.withValues(alpha: dark ? 0.10 : 0.70),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(24),
               side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),

@@ -62,3 +62,18 @@ Map<String, int> settle(Map<String, int> rent, List<Map<String, dynamic>> expens
   }
   return due;
 }
+
+int dayNumber() {
+  final n = DateTime.now();
+  return DateTime.utc(n.year, n.month, n.day).difference(DateTime.utc(2024, 1, 1)).inDays;
+}
+
+/// Days until a chore that rotates every [n] days moves to the next person.
+int daysLeft(int n) => n - dayNumber() % n;
+
+/// Who has chore [t] now (turn 0) or later (turn 1, 2, ...).
+String assignee(List<String> ids, int t, int n, [int turn = 0]) => ids[(t + dayNumber() ~/ n + turn) % ids.length];
+
+String doneKey(int t, int n) => '$n-${dayNumber() ~/ n}-$t';
+
+String inDays(int d) => d == 1 ? 'tomorrow' : 'in $d days';
