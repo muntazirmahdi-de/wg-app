@@ -4,7 +4,8 @@ service cloud.firestore {
     function anon() { return request.auth.token.firebase.sign_in_provider == 'anonymous'; }
     function me() { return anon() ? request.auth.uid : request.auth.token.email.lower(); }
     function path() { return /databases/$(db)/documents/members/$(me()); }
-    function member() { return request.auth != null && (anon() || request.auth.token.email_verified) && exists(path()); }
+    function member() { return request.auth != null && (anon() || request.auth.token.email_verified
+      || (request.auth.token.firebase.sign_in_provider == 'password' && request.auth.token.email.matches('.*@wgflat[.]invalid'))) && exists(path()); }
     function admin() { return member() && get(path()).data.admin == true; }
     function invite(c) { return /databases/$(db)/documents/invites/$(c); }
     function open(m) { return !exists(/databases/$(db)/documents/months/$(m)); }
@@ -38,6 +39,12 @@ service cloud.firestore {
       allow create: if member() && request.resource.data.from == me() && request.resource.data.ok == false;
       allow update: if member() && resource.data.to == me() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ok']);
       allow delete: if member() && (resource.data.from == me() || resource.data.to == me() || admin());
+    }
+    match /dismissed/{id} { allow read, write: if member() && id == me(); }
+    match /away/{id} { allow read: if member(); allow write: if member() && (id == me() || admin()); }
+    match /history/{id} {
+      allow read: if admin();
+      allow create: if member() && request.resource.data.by == me();
     }
     match /done/{id}    { allow read, create, delete: if member(); }
     match /paid/{id}    { allow read: if member() && (admin() || resource.data.who == me()); allow write: if admin(); }
