@@ -11,7 +11,7 @@ jobs:
         with: {channel: stable}
       - run: flutter create --platforms=android --org de.wgapp --project-name wg_app .
       - run: rm -f test/widget_test.dart
-      - run: flutter pub add firebase_core firebase_auth cloud_firestore share_plus google_fonts dev:flutter_launcher_icons dev:flutter_native_splash image google_mlkit_document_scanner:^0.4.1
+      - run: flutter pub add firebase_core firebase_auth cloud_firestore share_plus firebase_messaging pdf dev:flutter_launcher_icons dev:flutter_native_splash image google_mlkit_document_scanner:^0.4.1
       - run: |
           sed -i 's/android:label="wg_app"/android:label="WG Flat"/' android/app/src/main/AndroidManifest.xml
           printf 'flutter_launcher_icons:\n  android: true\n  image_path: icon.png\n' > flutter_launcher_icons.yaml
