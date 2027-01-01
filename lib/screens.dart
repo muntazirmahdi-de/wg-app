@@ -10,7 +10,16 @@ typedef Docs = List<QueryDocumentSnapshot<Map<String, dynamic>>>;
 Widget live(Query<Map<String, dynamic>> q, Widget Function(Docs) build) => StreamBuilder(
       stream: q.snapshots(),
       builder: (_, s) {
-        if (s.hasError) return Center(child: Text('No access or no connection.\n${s.error}'));
+        if (s.hasError) {
+          return Scaffold(
+            body: Center(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text('No access or no connection.\n${s.error}'),
+                TextButton(onPressed: FirebaseAuth.instance.signOut, child: const Text('Sign out')),
+              ]),
+            ),
+          );
+        }
         if (!s.hasData) return const Center(child: CircularProgressIndicator());
         return build(s.data!.docs);
       },
