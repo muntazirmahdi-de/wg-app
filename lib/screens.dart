@@ -5,21 +5,29 @@ import 'db.dart';
 import 'main.dart';
 import 'slip.dart';
 
+Widget errorView(String error) => Scaffold(
+      body: Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('No access or no connection.\n$error'),
+          TextButton(onPressed: FirebaseAuth.instance.signOut, child: const Text('Sign out')),
+        ]),
+      ),
+    );
+
+Widget hero(BuildContext context, String label, String value) => Glass(
+      child: ListTile(
+        contentPadding: const EdgeInsets.all(20),
+        title: Text(label),
+        subtitle: Text(value, style: Theme.of(context).textTheme.headlineLarge),
+      ),
+    );
+
 typedef Docs = List<QueryDocumentSnapshot<Map<String, dynamic>>>;
 
 Widget live(Query<Map<String, dynamic>> q, Widget Function(Docs) build) => StreamBuilder(
       stream: q.snapshots(),
       builder: (_, s) {
-        if (s.hasError) {
-          return Scaffold(
-            body: Center(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Text('No access or no connection.\n${s.error}'),
-                TextButton(onPressed: FirebaseAuth.instance.signOut, child: const Text('Sign out')),
-              ]),
-            ),
-          );
-        }
+        if (s.hasError) return errorView('${s.error}');
         if (!s.hasData) return const Center(child: CircularProgressIndicator());
         return build(s.data!.docs);
       },
@@ -34,10 +42,18 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> {
   int tab = 0;
   @override
-  Widget build(BuildContext context) => live(db.collection('members'), (docs) {
+  Widget build(BuildContext context) => Backdrop(child: live(db.collection('members'), (docs) {
         final members = {for (final d in docs) d.id: d.data()};
         final admin = members[me]?['admin'] == true;
-        final pages = [Chores(members), Money(members), if (admin) Admin(members)];
+        return StreamBuilder(
+          stream: db.doc('settings/house').snapshots(),
+          builder: (context, h) {
+        if (h.hasError) return errorView('${h.error}');
+        if (!h.hasData) return const Center(child: CircularProgressIndicator());
+        final data = h.data!.data() ?? {};
+        final total = (data['totalRent'] ?? 0) as int;
+        final tasks = List<String>.from(data['tasks'] ?? defaultTasks);
+        final pages = [Chores(members, tasks), Money(members, total), if (admin) Admin(members, total, tasks)];
         final i = tab < pages.length ? tab : 0;
         return Scaffold(
           appBar: AppBar(title: Text(['Chores', 'Money', 'Admin'][i]), actions: [
@@ -66,21 +82,28 @@ class _HomeState extends State<Home> {
           ),
         );
       });
+      }));
 }
 
 class Chores extends StatelessWidget {
   final Map<String, Map<String, dynamic>> members;
-  const Chores(this.members, {super.key});
+  final List<String> tasks;
+  const Chores(this.members, this.tasks, {super.key});
   @override
   Widget build(BuildContext context) {
     final ids = members.keys.toList()..sort();
     final week = weekNumber();
     return live(db.collection('done').where('week', isEqualTo: week), (docs) {
       final done = docs.map((d) => d.data()['task']).toSet();
+      final mine = [
+        for (var t = 0; t < tasks.length; t++)
+          if (ids.isNotEmpty && ids[(t + week) % ids.length] == me) tasks[t]
+      ];
       return ListView(padding: const EdgeInsets.all(12), children: [
+        hero(context, 'Your task this week', mine.isEmpty ? 'Nothing' : mine.join(', ')),
         for (var t = 0; t < tasks.length; t++)
           if (ids.isNotEmpty)
-            Card(
+            Glass(
               child: CheckboxListTile(
                 title: Text(tasks[t]),
                 subtitle: Text(members[ids[(t + week) % ids.length]]!['name']),
@@ -100,23 +123,24 @@ class Chores extends StatelessWidget {
 
 class Money extends StatelessWidget {
   final Map<String, Map<String, dynamic>> members;
-  const Money(this.members, {super.key});
+  final int total;
+  const Money(this.members, this.total, {super.key});
   @override
   Widget build(BuildContext context) {
     final month = monthKey();
     return live(db.collection('expenses').where('month', isEqualTo: month), (docs) {
       final due = settle(
-        {for (final m in members.entries) m.key: m.value['rent'] as int},
+        splitRent(total, members.keys.toList()),
         [for (final d in docs) d.data()],
       );
       return ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 90), children: [
-        Text('To pay for $month', style: Theme.of(context).textTheme.titleMedium),
+        hero(context, 'You pay for $month', euro(due[me] ?? 0)),
         for (final e in due.entries)
-          Card(child: ListTile(title: Text(members[e.key]?['name'] ?? e.key), trailing: Text(euro(e.value)))),
+          Glass(child: ListTile(title: Text(members[e.key]?['name'] ?? e.key), trailing: Text(euro(e.value)))),
         const SizedBox(height: 16),
         Text('Slips', style: Theme.of(context).textTheme.titleMedium),
         for (final d in docs)
-          Card(
+          Glass(
             child: ListTile(
               title: Text(d['note']),
               subtitle: Text(members[d['by']]?['name'] ?? d['by']),
@@ -131,12 +155,33 @@ class Money extends StatelessWidget {
 
 class Admin extends StatelessWidget {
   final Map<String, Map<String, dynamic>> members;
-  const Admin(this.members, {super.key});
+  final int total;
+  final List<String> tasks;
+  const Admin(this.members, this.total, this.tasks, {super.key});
+
+  Future<void> form(BuildContext context, String title, List<String> labels, List<String> values,
+      Map<String, dynamic>? Function(List<String>) toData) async {
+    final c = [for (final v in values) TextEditingController(text: v)];
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(title),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            for (var i = 0; i < c.length; i++)
+              TextField(controller: c[i], decoration: InputDecoration(labelText: labels[i])),
+          ]),
+        ),
+        actions: [FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Save'))],
+      ),
+    );
+    final data = ok == true ? toData([for (final x in c) x.text.trim()]) : null;
+    if (data != null) await db.doc('settings/house').set(data, SetOptions(merge: true));
+  }
 
   Future<void> edit(BuildContext context, [String? id]) async {
     final email = TextEditingController(text: id);
     final name = TextEditingController(text: members[id]?['name']);
-    final rent = TextEditingController(text: id == null ? '' : (members[id]!['rent'] / 100).toString());
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
@@ -144,24 +189,37 @@ class Admin extends StatelessWidget {
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: email, enabled: id == null, decoration: const InputDecoration(labelText: 'Google email')),
           TextField(controller: name, decoration: const InputDecoration(labelText: 'Name')),
-          TextField(controller: rent, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Rent in €')),
         ]),
         actions: [FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Save'))],
       ),
     );
-    final value = double.tryParse(rent.text.replaceAll(',', '.'));
-    if (ok != true || value == null || email.text.trim().isEmpty) return;
+    if (ok != true || email.text.trim().isEmpty) return;
     await db.doc('members/${email.text.trim().toLowerCase()}').set(
-        {'name': name.text.trim(), 'rent': (value * 100).round()}, SetOptions(merge: true));
+        {'name': name.text.trim()}, SetOptions(merge: true));
   }
 
   @override
   Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(12), children: [
+        hero(context, 'Total rent per month', euro(total)),
+        FilledButton(
+          onPressed: () => form(context, 'Total rent', ['Total in €'], [(total / 100).toStringAsFixed(2)], (v) {
+            final n = double.tryParse(v[0].replaceAll(',', '.'));
+            return n == null || n < 0 ? null : {'totalRent': (n * 100).round()};
+          }),
+          child: const Text('Edit total rent'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: () => form(context, 'Chore names', [for (var i = 0; i < tasks.length; i++) 'Chore ${i + 1}'], tasks,
+              (v) => v.any((x) => x.isEmpty) ? null : {'tasks': v}),
+          child: const Text('Edit chore names'),
+        ),
+        const SizedBox(height: 12),
         for (final m in members.entries)
-          Card(
+          Glass(
             child: ListTile(
               title: Text(m.value['name']),
-              subtitle: Text('${m.key}\nRent ${euro(m.value['rent'])}'),
+              subtitle: Text('${m.key}\nRent ${euro(splitRent(total, members.keys.toList())[m.key]!)}'),
               isThreeLine: true,
               onTap: () => edit(context, m.key),
               trailing: m.key == me

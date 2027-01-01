@@ -4,7 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 final db = FirebaseFirestore.instance;
 String get me => FirebaseAuth.instance.currentUser!.email!.toLowerCase();
 
-const tasks = ['1st floor stairs + toilet', '2nd floor stairs + toilet', 'Kitchen', 'Washing area'];
+const defaultTasks = ['1st floor stairs + toilet', '2nd floor stairs + toilet', 'Kitchen', 'Washing area'];
 
 String monthKey([DateTime? d]) {
   d ??= DateTime.now();
@@ -14,6 +14,12 @@ String monthKey([DateTime? d]) {
 int weekNumber() {
   final n = DateTime.now();
   return DateTime.utc(n.year, n.month, n.day).difference(DateTime.utc(2024, 1, 1)).inDays ~/ 7;
+}
+
+/// Total rent in cents split equally; leftover cents go to the first people.
+Map<String, int> splitRent(int total, List<String> ids) {
+  final s = [...ids]..sort();
+  return {for (var i = 0; i < s.length; i++) s[i]: total ~/ s.length + (i < total % s.length ? 1 : 0)};
 }
 
 String euro(int cents) => '${(cents / 100).toStringAsFixed(2)} €';

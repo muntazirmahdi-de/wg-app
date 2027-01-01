@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 import 'package:image/image.dart' as img;
 import 'db.dart';
+import 'main.dart';
 
 Uint8List process((Uint8List, bool) input) {
   var image = img.decodeImage(input.$1)!;
@@ -85,7 +86,7 @@ class _AddSlipState extends State<AddSlip> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Backdrop(child: Scaffold(
         appBar: AppBar(title: const Text('Add slip')),
         body: ListView(padding: const EdgeInsets.all(16), children: [
           OutlinedButton.icon(onPressed: scan, icon: const Icon(Icons.document_scanner), label: const Text('Scan document')),
@@ -111,7 +112,7 @@ class _AddSlipState extends State<AddSlip> {
           const SizedBox(height: 16),
           FilledButton(onPressed: busy ? null : save, child: const Text('Save expense')),
         ]),
-      );
+      ));
 }
 
 Future<void> showSlip(BuildContext context, String id) async {
