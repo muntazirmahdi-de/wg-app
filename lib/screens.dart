@@ -95,7 +95,7 @@ class Dashboard extends StatelessWidget {
     final keys = [for (var t = 0; t < tasks.length; t++) doneKey(t, every[t])];
     return live(db.collection('done').where('week', whereIn: keys), (done) {
       return live(db.collection('expenses').where('month', isEqualTo: monthKey()), (docs) {
-        return live(db.collection('notices').orderBy('at', descending: true).limit(3), (notes) {
+        return live(db.collection('notices').orderBy('at', descending: true).limit(20), (notes) {
         return monthRent(monthKey(), total, ids, (_, __, rent) {
         final list = [for (final d in docs) d.data()];
         final due = settle(rent, list)[me] ?? 0;
@@ -105,8 +105,7 @@ class Dashboard extends StatelessWidget {
         return ListView(padding: const EdgeInsets.all(12), children: [
           Text('Hi ${nameOf(members, me)}', style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 12),
-          for (final n in notes)
-            Glass(child: ListTile(leading: const Icon(Icons.notifications), title: Text(n['text']))),
+          NoticeList(notes),
           InkWell(onTap: () => breakdown(context, rent[me] ?? 0, list), child: hero(context, 'You owe this month (tap for details)', euro(due))),
           for (var t = 0; t < tasks.length; t++)
             if (ids.contains(me))
@@ -194,7 +193,14 @@ class _HomeState extends State<Home> {
           overrides[s['a']] = s['to'];
           overrides[s['b']] = s['from'];
         }
+        return live(db.collection('away'), (gone) {
+        away
+          ..clear()
+          ..addAll([for (final g in gone) if ((g['until'] as int) >= dayNumber()) g.id]);
         return live(db.collection('members'), (docs) {
+        weights
+          ..clear()
+          ..addAll({for (final d in docs) d.id: (d.data()['share'] ?? 100) as int});
         final members = {for (final d in docs) d.id: d.data()};
         final admin = members[me]?['admin'] == true;
         return StreamBuilder(
@@ -239,6 +245,7 @@ class _HomeState extends State<Home> {
         );
       });
         });
+        });
       }));
 }
 
@@ -275,7 +282,7 @@ class Chores extends StatelessWidget {
                   ? null
                   : (v) {
                       final ref = db.doc('done/${keys[t]}');
-                      v! ? ref.set({'week': keys[t], 'by': me}) : ref.delete();
+                      v! ? ref.set({'week': keys[t], 'by': me, 'for': rota(ids, t, every[t])}) : ref.delete();
                     },
             ),
           ),
@@ -344,6 +351,7 @@ Widget slipTile(BuildContext context, Map<String, Map<String, dynamic>> members,
                 onPressed: () async {
                   if (!await confirm(context, 'Delete this slip?')) return;
                   await (db.batch()..delete(d.reference)..delete(db.doc('slips/${d.id}'))).commit();
+                  await logChange('Deleted slip ${d['note']} ${euro(d['cents'])}');
                 }),
       ),
     );
@@ -403,6 +411,7 @@ class _AdminState extends State<Admin> {
       batch.delete(db.doc('rents/$month'));
     }
     await batch.commit();
+    await logChange('Bills for $month: ${items.entries.map((e) => '${e.key} ${euro(e.value)}').join(', ')}');
     if (mounted) saved(context);
   }
 
@@ -420,8 +429,13 @@ class _AdminState extends State<Admin> {
 
   Future<void> editMember(String id) async {
     final m = widget.members[id]!;
-    final v = await fields(context, 'Edit member', {'Name': m['name'], 'Email for notices': m['email'] ?? (id.contains('@') ? id : '')});
-    if (v != null && v[0].isNotEmpty) await db.doc('members/$id').update({'name': v[0], 'email': v[1]});
+    final v = await fields(context, 'Edit member', {'Name': m['name'], 'Email for notices': m['email'] ?? (id.contains('@') ? id : ''), 'Rent share (100 = normal)': '${m['share'] ?? 100}'});
+    if (v != null && v[0].isNotEmpty) {
+      final share = int.tryParse(v[2]);
+      if (share == null || share < 0) return;
+      await db.doc('members/$id').update({'name': v[0], 'email': v[1], 'share': share});
+      await logChange('Member ${v[0]}: rent share $share');
+    }
   }
 
   Future<void> invite() async {
@@ -489,6 +503,7 @@ class _AdminState extends State<Admin> {
                     onChanged: (v) {
                       final ref = db.doc('paid/${month}_${e.key}');
                       v ? ref.set({'month': month, 'who': e.key}) : ref.delete();
+                      logChange('${nameOf(members, e.key)} marked ${v ? 'paid' : 'unpaid'} for $month');
                     },
                   ),
                 shareButton('Remind to pay', () => notify('Reminder: please check the app and pay for $month.')),
@@ -497,6 +512,7 @@ class _AdminState extends State<Admin> {
                   onPressed: () async {
                     if (!await confirm(context, closed ? 'Reopen $month?' : 'Close $month?')) return;
                     final ref = db.doc('months/$month');
+                    await logChange('${closed ? 'Reopened' : 'Closed'} $month');
                     if (closed) {
                       await ref.delete();
                     } else {

@@ -42,8 +42,31 @@ int weekNumber() {
 /// Total rent in cents split equally; leftover cents go to the first people.
 Map<String, int> splitRent(int total, List<String> ids) {
   final s = [...ids]..sort();
-  return {for (var i = 0; i < s.length; i++) s[i]: total ~/ s.length + (i < total % s.length ? 1 : 0)};
+  final w = [for (final i in s) weights[i] ?? 100];
+  final sum = w.fold(0, (a, b) => a + b);
+  if (sum == 0) return {for (final i in s) i: 0};
+  final out = {for (var i = 0; i < s.length; i++) s[i]: total * w[i] ~/ sum};
+  var rest = total - out.values.fold(0, (a, b) => a + b);
+  for (var i = 0; rest > 0; i = (i + 1) % s.length) {
+    if (w[i] > 0) {
+      out[s[i]] = out[s[i]]! + 1;
+      rest--;
+    }
+  }
+  return out;
 }
+
+/// Each person's share of rent and bills; 100 is normal.
+final weights = <String, int>{};
+
+/// People who are away today.
+final away = <String>{};
+
+/// Change history, shown to the admin.
+Future<void> logChange(String text) => db.collection('history').add({'by': me, 'text': text, 'at': FieldValue.serverTimestamp()});
+
+/// Who has chore [t] by rotation, ignoring swaps and away.
+String rota(List<String> ids, int t, int n, [int turn = 0]) => ids[(t + dayNumber() ~/ n + turn) % ids.length];
 
 String euro(int cents) => '${(cents / 100).toStringAsFixed(2)} €';
 
@@ -72,8 +95,15 @@ int dayNumber() {
 int daysLeft(int n) => n - dayNumber() % n;
 
 /// Who has chore [t] now (turn 0) or later (turn 1, 2, ...).
-String assignee(List<String> ids, int t, int n, [int turn = 0]) =>
-    (turn == 0 ? overrides[doneKey(t, n)] : null) ?? ids[(t + dayNumber() ~/ n + turn) % ids.length];
+String assignee(List<String> ids, int t, int n, [int turn = 0]) {
+  if (turn != 0) return rota(ids, t, n, turn);
+  final swapped = overrides[doneKey(t, n)];
+  if (swapped != null) return swapped;
+  final who = rota(ids, t, n);
+  if (!away.contains(who)) return who;
+  final here = [for (final i in ids) if (!away.contains(i)) i]..sort();
+  return here.isEmpty ? who : here[(t + dayNumber() ~/ n) % here.length];
+}
 
 /// Accepted swaps: chore key to the person doing it instead.
 final overrides = <String, String>{};

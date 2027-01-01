@@ -108,6 +108,7 @@ class SignIn extends StatefulWidget {
 
 class _SignInState extends State<SignIn> {
   final name = TextEditingController(), code = TextEditingController();
+  final user = TextEditingController(), pass = TextEditingController();
 
   Future<void> run(Future<void> Function() action) async {
     try {
@@ -118,7 +119,7 @@ class _SignInState extends State<SignIn> {
         context: context,
         builder: (_) => AlertDialog(
           title: const Text('Sign-in error'),
-          content: SingleChildScrollView(child: SelectableText('Check your code and connection.\n$e')),
+          content: SingleChildScrollView(child: SelectableText('Check your details and connection.\n$e')),
         ),
       );
     }
@@ -148,11 +149,23 @@ class _SignInState extends State<SignIn> {
                 ),
               ),
               Glass(
-                child: ListTile(
-                  leading: const Icon(Icons.admin_panel_settings),
-                  title: const Text('Admin sign in'),
-                  subtitle: const Text('With Google'),
-                  onTap: () => run(() => FirebaseAuth.instance.signInWithProvider(GoogleAuthProvider())),
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(children: [
+                    Text('Admin', style: Theme.of(context).textTheme.titleLarge),
+                    TextField(controller: user, autocorrect: false, decoration: const InputDecoration(labelText: 'Username')),
+                    TextField(controller: pass, obscureText: true, decoration: const InputDecoration(labelText: 'Password')),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: () {
+                        final u = user.text.trim().toLowerCase();
+                        if (u.isNotEmpty && pass.text.isNotEmpty) {
+                          run(() => FirebaseAuth.instance.signInWithEmailAndPassword(email: '$u@wgflat.invalid', password: pass.text));
+                        }
+                      },
+                      child: const Text('Sign in'),
+                    ),
+                  ]),
                 ),
               ),
             ]),
