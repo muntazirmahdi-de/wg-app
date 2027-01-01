@@ -2,12 +2,16 @@ import 'dart:ui';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'db.dart';
 import 'firebase_options.dart';
 import 'screens.dart';
 
 final themeMode = ValueNotifier(ThemeMode.system);
 
 ThemeData theme(Brightness b) => ThemeData(
+      brightness: b,
+      textTheme: GoogleFonts.manropeTextTheme(ThemeData(brightness: b).textTheme),
       useMaterial3: true,
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF6D3FD1), brightness: b),
       scaffoldBackgroundColor: Colors.transparent,
@@ -68,40 +72,78 @@ Future<void> main() async {
   runApp(ValueListenableBuilder(
     valueListenable: themeMode,
     builder: (_, mode, __) => MaterialApp(
-      title: 'WG',
+      title: 'WG Flat',
       theme: theme(Brightness.light),
       darkTheme: theme(Brightness.dark),
       themeMode: mode,
       home: StreamBuilder<User?>(
         stream: FirebaseAuth.instance.authStateChanges(),
-        builder: (_, s) => s.data == null ? const SignIn() : const Home(),
+        builder: (_, s) => ValueListenableBuilder(
+          valueListenable: joining,
+          builder: (_, busy, __) => busy || s.data == null ? const SignIn() : const Home(),
+        ),
       ),
     ),
   ));
 }
 
-class SignIn extends StatelessWidget {
+class SignIn extends StatefulWidget {
   const SignIn({super.key});
   @override
-  Widget build(BuildContext context) => Backdrop(child: Scaffold(
-        body: Center(
-          child: FilledButton(
-            onPressed: () async {
-              try {
-                await FirebaseAuth.instance.signInWithProvider(GoogleAuthProvider());
-              } catch (e) {
-                if (!context.mounted) return;
-                showDialog(
-                  context: context,
-                  builder: (_) => AlertDialog(
-                    title: const Text('Sign-in error'),
-                    content: SingleChildScrollView(child: SelectableText('$e')),
-                  ),
-                );
-              }
-            },
-            child: const Text('Sign in with Google'),
+  State<SignIn> createState() => _SignInState();
+}
+
+class _SignInState extends State<SignIn> {
+  final name = TextEditingController(), code = TextEditingController();
+
+  Future<void> run(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (e) {
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('Sign-in error'),
+          content: SingleChildScrollView(child: SelectableText('Check your code and connection.\n$e')),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Backdrop(
+        child: Scaffold(
+          body: Center(
+            child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(24), children: [
+              Glass(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(children: [
+                    Text('Member', style: Theme.of(context).textTheme.titleLarge),
+                    TextField(controller: name, decoration: const InputDecoration(labelText: 'Your name')),
+                    TextField(controller: code, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Invite code')),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: () {
+                        final n = name.text.trim(), c = code.text.trim().toUpperCase();
+                        if (n.isNotEmpty && c.length == 8) run(() => join(n, c));
+                      },
+                      child: const Text('Join the flat'),
+                    ),
+                  ]),
+                ),
+              ),
+              Glass(
+                child: ListTile(
+                  leading: const Icon(Icons.admin_panel_settings),
+                  title: const Text('Admin sign in'),
+                  subtitle: const Text('With Google'),
+                  onTap: () => run(() => FirebaseAuth.instance.signInWithProvider(GoogleAuthProvider())),
+                ),
+              ),
+            ]),
           ),
         ),
-      ));
+      );
 }

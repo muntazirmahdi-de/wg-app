@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 import 'package:image/image.dart' as img;
+import 'package:share_plus/share_plus.dart';
 import 'db.dart';
 import 'main.dart';
 
@@ -118,5 +119,19 @@ class _AddSlipState extends State<AddSlip> {
 Future<void> showSlip(BuildContext context, String id) async {
   final doc = await db.doc('slips/$id').get();
   if (!context.mounted || !doc.exists) return;
-  showDialog(context: context, builder: (_) => Dialog(child: InteractiveViewer(child: Image.memory((doc['jpg'] as Blob).bytes))));
+  final bytes = (doc['jpg'] as Blob).bytes;
+  showDialog(
+    context: context,
+    builder: (_) => Dialog(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(child: InteractiveViewer(child: Image.memory(bytes))),
+        TextButton.icon(
+          onPressed: () => SharePlus.instance.share(ShareParams(
+              files: [XFile.fromData(bytes, mimeType: 'image/jpeg')], fileNameOverrides: ['slip.jpg'])),
+          icon: const Icon(Icons.share),
+          label: const Text('Share slip'),
+        ),
+      ]),
+    ),
+  );
 }

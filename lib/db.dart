@@ -1,8 +1,31 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 
 final db = FirebaseFirestore.instance;
-String get me => FirebaseAuth.instance.currentUser!.email!.toLowerCase();
+String get me {
+  final u = FirebaseAuth.instance.currentUser!;
+  return u.email?.toLowerCase() ?? u.uid;
+}
+
+final joining = ValueNotifier(false);
+
+/// Signs a flatmate in without Google, using a one-time invite code.
+Future<void> join(String name, String code) async {
+  joining.value = true;
+  try {
+    final user = (await FirebaseAuth.instance.signInAnonymously()).user!;
+    final batch = db.batch()
+      ..set(db.doc('members/${user.uid}'), {'name': name, 'code': code})
+      ..delete(db.doc('invites/$code'));
+    await batch.commit();
+  } catch (_) {
+    await FirebaseAuth.instance.currentUser?.delete();
+    rethrow;
+  } finally {
+    joining.value = false;
+  }
+}
 
 const defaultTasks = ['1st floor stairs + toilet', '2nd floor stairs + toilet', 'Kitchen', 'Washing area'];
 
