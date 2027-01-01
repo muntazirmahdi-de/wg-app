@@ -26,9 +26,25 @@ service cloud.firestore {
     match /months/{id}  { allow read: if member(); allow create, delete: if admin(); }
     match /rents/{id}   { allow read: if member(); allow write: if admin(); }
     match /notices/{id} { allow read: if member(); allow write: if admin(); }
+    match /shopping/{id} { allow read, create, delete: if member(); }
+    match /deposits/{id} { allow read: if member() && (admin() || id == me()); allow write: if admin(); }
+    match /claims/{id} {
+      allow read: if member() && (admin() || resource == null || resource.data.who == me());
+      allow create: if member() && request.resource.data.who == me();
+      allow delete: if member() && (admin() || resource.data.who == me());
+    }
+    match /swaps/{id} {
+      allow read: if member();
+      allow create: if member() && request.resource.data.from == me() && request.resource.data.ok == false;
+      allow update: if member() && resource.data.to == me() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ok']);
+      allow delete: if member() && (resource.data.from == me() || resource.data.to == me() || admin());
+    }
     match /done/{id}    { allow read, create, delete: if member(); }
-    match /paid/{id}    { allow read: if member(); allow write: if admin(); }
+    match /paid/{id}    { allow read: if member() && (admin() || resource.data.who == me()); allow write: if admin(); }
     match /expenses/{id} {
+      allow update: if member() && (resource.data.by == me() || admin()) && open(resource.data.month)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['note', 'cents'])
+        && request.resource.data.cents is int && request.resource.data.cents > 0;
       allow delete: if member() && (resource.data.by == me() || admin()) && open(resource.data.month);
       allow read: if member();
       allow create: if member() && request.resource.data.by == me()
